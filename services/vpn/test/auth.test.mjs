@@ -46,6 +46,41 @@ test('HTTP auth enforces origin/CSRF/role/forced change and private no-store',as
  assert.equal(users.identity(a.accountId).must_change,0);
 });
 
+test('only an administrator can fetch an individual usable subscription link; the user list stays redacted',async t=>{
+ const store=new VpnStore(':memory:');
+ const {server,users}=createApp({store,origin:'http://localhost',secure:false,publicSubscriptionOrigin:'https://vpn-fixture.example.invalid'});
+ const admin=await users.add({login:'link-admin-fixture',role:'admin'});
+ const original='https://sub.family-pie.ru:2096/sub/isolated-link-fixture';
+ const customer=await users.add({login:'link-user-fixture',profileUrl:original,unlimited:true,allowUnlimited:true});
+ store.db.prepare('UPDATE identities SET must_change=0').run();
+ const adminCookie='vpn_session='+users.newSession(admin.accountId).token;
+ const customerCookie='vpn_session='+users.newSession(customer.accountId).token;
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+ t.after(async()=>{await new Promise(resolve=>server.close(resolve));store.close();});
+ const base='http://127.0.0.1:'+server.address().port+'/vpn/api/admin/users';
+ const lookup=(id,cookie=adminCookie)=>fetch(`${base}/${id}/subscription-link`,{headers:cookie?{Cookie:cookie}:{}});
+ assert.equal((await lookup(customer.accountId,'')).status,401);
+ assert.equal((await lookup(customer.accountId,customerCookie)).status,403);
+ store.db.prepare('UPDATE identities SET must_change=1 WHERE account_id=?').run(admin.accountId);
+ assert.equal((await lookup(customer.accountId)).status,403);
+ store.db.prepare('UPDATE identities SET must_change=0 WHERE account_id=?').run(admin.accountId);
+ for(const id of [admin.accountId,'00000000-0000-4000-8000-000000000000']){
+  const missing=await lookup(id);assert.equal(missing.status,404);assert.deepEqual(await missing.json(),{error:'Подписка не найдена'});
+ }
+ const response=await lookup(customer.accountId);assert.equal(response.status,200);
+ assert.equal(response.headers.get('cache-control'),'no-store');assert.equal(response.headers.get('referrer-policy'),'no-referrer');
+ assert.deepEqual(await response.json(),{url:'https://vpn-fixture.example.invalid/sub/isolated-link-fixture'});
+ const list=await fetch(base,{headers:{Cookie:adminCookie}});assert.equal(list.status,200);
+ assert.equal((await list.json()).users.some(row=>Object.hasOwn(row,'profile_url')),false);
+ const unavailable=async()=>{const reply=await lookup(customer.accountId);assert.equal(reply.status,200);assert.deepEqual(await reply.json(),{url:null});};
+ store.db.prepare('UPDATE identities SET enabled=0 WHERE account_id=?').run(customer.accountId);await unavailable();
+ store.db.prepare('UPDATE identities SET enabled=1 WHERE account_id=?').run(customer.accountId);
+ store.db.prepare("UPDATE managed_subscriptions SET sync_state='pending' WHERE account_id=?").run(customer.accountId);await unavailable();
+ store.db.prepare("UPDATE managed_subscriptions SET sync_state='synced',profile_url=NULL WHERE account_id=?").run(customer.accountId);await unavailable();
+ store.db.prepare('UPDATE managed_subscriptions SET profile_url=?,deleted=1 WHERE account_id=?').run(original,customer.accountId);await unavailable();
+ store.db.prepare('UPDATE managed_subscriptions SET deleted=0,unlimited=0,expires_at=1 WHERE account_id=?').run(customer.accountId);await unavailable();
+});
+
 test('verified email can recover password without old password, but stale proof and last-method removal are blocked',async t=>{
  const store=new VpnStore(':memory:');let code;
  const {server,users}=createApp({store,origin:'http://localhost',secure:false,sendEmail:async(_to,c)=>{code=c;}});

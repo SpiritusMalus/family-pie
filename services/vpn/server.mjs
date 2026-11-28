@@ -184,6 +184,15 @@ export function createApp({store,origin='https://family-spy.ru',additionalOrigin
     if(path==='/vpn/api/admin/support'&&req.method==='GET')return send(res,200,{threads:cabinet.threads(id,true)});
     if(path==='/vpn/api/admin/news'&&req.method==='GET')return send(res,200,{posts:cabinet.posts(id,true)});
     if(path==='/vpn/api/admin/news'&&req.method==='POST')return send(res,201,cabinet.savePost(body));
+    const subscriptionLink=path.match(/^\/vpn\/api\/admin\/users\/([a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12})\/subscription-link$/);
+    if(subscriptionLink&&req.method==='GET'){
+     const target=users.identity(subscriptionLink[1]);
+     if(target?.role!=='user')return send(res,404,{error:'Подписка не найдена'});
+     if(!target.enabled)return send(res,200,{url:null});
+     const sub=users.subscription(target.account_id);
+     const url=sub.active&&sub.sync_state==='synced'&&typeof sub.profile_url==='string'&&sub.profile_url?sub.profile_url:null;
+     return send(res,200,{url});
+    }
     if(path==='/vpn/api/admin/users'&&req.method==='GET')return send(res,200,{users:users.list()});
     if(path==='/vpn/api/admin/users'&&req.method==='POST'){
      const key='pw:'+id,now=Date.now(),limit=attempts.get(key)||{count:0,until:now+600_000};
