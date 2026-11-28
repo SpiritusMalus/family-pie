@@ -101,6 +101,76 @@ test('each public tariff opens registration with its language and cabinet select
  }
 });
 
+const returnedOrderId = '01234567-89ab-4cde-8fab-0123456789ab';
+
+function assertOrderDestination(value, days) {
+ const url = new URL(value, 'https://family-spy.ru');
+ assert.equal(url.origin, 'https://family-spy.ru');
+ assert.equal(url.pathname, '/vpn/cabinet/');
+ assert.equal(url.searchParams.get('lang'), 'en');
+ const [screen, search] = url.hash.split('?');
+ assert.equal(screen, '#plans');
+ const params = new URLSearchParams(search);
+ assert.deepEqual(params.getAll('order'), [returnedOrderId]);
+ assert.equal(params.get('period'), days);
+}
+
+test('a payment return with an expired session opens sign-in and resumes the exact order after authentication', async () => {
+ for (const days of ['180', null]) {
+  const hash = `#plans?order=${returnedOrderId}${days ? `&period=${days}` : ''}`;
+  const expired = authFixture([{status:401,body:{}}], '?lang=en', {cabinet:true,pathname:'/vpn/cabinet/',hash});
+  await flushAuth();
+  const auth = new URL(expired.location.href, 'https://family-spy.ru');
+  assert.equal(auth.pathname, '/vpn/cabinet/auth/');
+  assert.equal(auth.searchParams.get('mode'), 'login');
+  assert.equal(auth.searchParams.get('lang'), 'en');
+  assertOrderDestination(auth.searchParams.get('next'), days);
+  assert.deepEqual(expired.calls.map(call => call.path), ['/vpn/api/me']);
+
+  const user = {login:'synthetic-payer',role:'user',must_change:0};
+  const session = {body:{user,csrf:'verified-session'}};
+  const signedIn = authFixture([{status:401,body:{}},session,session], auth.search);
+  await flushAuth();
+  await signedIn.submit('#login-form');
+  assertOrderDestination(signedIn.location.href, days);
+
+  const temporary = authFixture([{}, {}, {body:{ok:true}}], auth.search);
+  await flushAuth();
+  assert.equal(temporary.elements.get('#password-form').hidden, false);
+  await temporary.submit('#password-form');
+  assertOrderDestination(temporary.location.href, days);
+ }
+});
+
+test('malformed and ambiguous order fragments do not survive the authentication return', async () => {
+ for (const fragment of ['order=broken', `order=${returnedOrderId}?suffix`, `order=${returnedOrderId}&order=${returnedOrderId}`]) {
+  for (const days of ['180', null]) {
+   const hash = `#plans?${fragment}${days ? `&period=${days}` : ''}`;
+   const expired = authFixture([{status:401,body:{}}], '?lang=en', {cabinet:true,pathname:'/vpn/cabinet/',hash});
+   await flushAuth();
+   const auth = new URL(expired.location.href, 'https://family-spy.ru');
+   const next = new URL(auth.searchParams.get('next'), 'https://family-spy.ru');
+   const params = new URLSearchParams(next.hash.split('?')[1]);
+   assert.equal(params.has('order'), false);
+   assert.equal(params.get('period'), days);
+  }
+ }
+});
+
+test('a saved purchase period does not redirect an expired device setup session to registration', async () => {
+ const expired = authFixture([{status:401,body:{}}], '?lang=en&period=180', {
+  cabinet:true,pathname:'/vpn/cabinet/',hash:'#devices?platform=ios'
+ });
+ await flushAuth();
+ const auth = new URL(expired.location.href, 'https://family-spy.ru');
+ const user = {login:'synthetic-user',role:'user',must_change:0};
+ const signedIn = authFixture([{status:401,body:{}},{body:{user,csrf:'fresh'}}], auth.search);
+ await flushAuth();
+ assert.equal(signedIn.window.vpnAuthFlow.read().mode, 'login');
+ await signedIn.window.vpnFinishLogin();
+ assert.equal(new URL(signedIn.location.href,'https://family-spy.ru').hash, '#devices?platform=ios');
+});
+
 test('plain cabinet access opens sign-in and keeps the active page language',async()=>{
  const f=authFixture([{status:401,body:{}}],'?lang=en',{cabinet:true,pathname:'/vpn/cabinet/'});await flushAuth();
  const auth=new URL(f.location.href,'https://family-spy.ru');assert.equal(auth.searchParams.has('mode'),false);assert.equal(auth.searchParams.get('lang'),'en');
@@ -128,7 +198,7 @@ test('safe auth destinations reject other origins, path escapes, query abuse and
 });
 
 const cabinetUiCode=readFileSync(new URL('../site/vpn/cabinet-ui.js',import.meta.url),'utf8');
-function signupFixture({mode='register',period=90,lang='ru',authOptionsStatus=200,planResponses=[{plans:[{days:90,priceMinor:80045}],available:true}]}={}){
+function signupFixture({mode='register',period=90,lang='ru',order=null,authOptionsStatus=200,planResponses=[{plans:[{days:90,priceMinor:80045}],available:true}]}={}){
  const observers=new Map();
  class Element{
   constructor(tag){this.tagName=tag.toUpperCase();this.children=[];this.dataset={};this.attrs={};this.events=new Map();this._text='';this._hidden=false;this.classList={add:(...names)=>{this.className=[this.className||'',...names].join(' ');}};}
@@ -144,7 +214,7 @@ function signupFixture({mode='register',period=90,lang='ru',authOptionsStatus=20
  const root=new Element('main'),context=new Element('div'),intro=new Element('p'),selected=new Element('section'),panel=new Element('section'),title=new Element('h2'),loginForm=new Element('form'),passwordForm=new Element('form'),message=new Element('p'),label=new Element('p'),existingLogin=new Element('input');
  selected.id='auth-selected-plan';title.id='auth-title';loginForm.id='login-form';passwordForm.id='password-form';passwordForm.hidden=true;message.id='account-message';label.className='demo-label';existingLogin.id='login';loginForm.append(existingLogin);context.append(intro,selected);panel.append(title,loginForm,passwordForm,message,label);root.append(context,panel);
  const document={createElement:tag=>new Element(tag),querySelector:selector=>selector==='.auth-layout > div > p'?intro:root.querySelector(selector)};
- const listeners=new Map(),calls=[],location=new URL('https://family-spy.ru/vpn/cabinet/auth/?mode='+mode+(period?'&period='+period+'&next='+encodeURIComponent('/vpn/cabinet/?lang=ru#plans?period='+period):'')),window={FPi18n:{lang,t:x=>x},vpnAuthFlow:{read:()=>({mode,period,lang})},PublicKeyCredential:class{},vpnLoginDestination:()=>'/vpn/cabinet/?lang='+window.FPi18n.lang+'#plans?period='+period,addEventListener:(name,fn)=>listeners.set(name,fn),vpnFinishLogin:async()=>{window.finished=(window.finished||0)+1;}};
+ const listeners=new Map(),calls=[],location=new URL('https://family-spy.ru/vpn/cabinet/auth/?mode='+mode+(period?'&period='+period+'&next='+encodeURIComponent('/vpn/cabinet/?lang=ru#plans?period='+period):'')),window={FPi18n:{lang,t:x=>x},vpnAuthFlow:{read:()=>({mode,period,lang,order})},PublicKeyCredential:class{},vpnLoginDestination:()=>'/vpn/cabinet/?lang='+window.FPi18n.lang+'#plans?period='+period,addEventListener:(name,fn)=>listeners.set(name,fn),vpnFinishLogin:async()=>{window.finished=(window.finished||0)+1;}};
  const history={replaceState(_a,_b,value){const next=new URL(value,location);location.href=next.href;}};
  runInNewContext(cabinetUiCode,{document,window,location,history,URLSearchParams,Intl,AbortSignal,Uint8Array,MutationObserver:class{constructor(fn){this.fn=fn;}observe(el){observers.set(el,this.fn);}},fetch:async(path,options)=>{
   calls.push({path,options});const unavailable=path.endsWith('/auth-options')&&authOptionsStatus>=400;let data=path.endsWith('/auth-options')?unavailable?{error:'temporarily unavailable'}:{google:true,email:true}:path.endsWith('/plans')?planResponses.shift():{ok:true};
@@ -157,6 +227,17 @@ test('purchase auth presents registration, the exact live price, and an obvious 
  const f=signupFixture();await flushAuth();const registration=f.find('#register-form');assert.equal(f.loginForm.hidden,true);assert.equal(registration.hidden,false);assert.match(f.selected.textContent,/90 дней/);assert.match(f.selected.textContent,/800,45/);assert.equal(f.find('.auth-alternatives').hidden,true);assert.equal(f.find('.auth-switch').textContent,'Уже есть аккаунт? Войти');
  await f.click(f.find('.auth-switch'));assert.equal(f.loginForm.hidden,false);assert.equal(registration.hidden,true);assert.equal(f.find('.auth-alternatives').hidden,false);assert.match(f.selected.textContent,/800,45/);assert.equal(new URLSearchParams(f.location.search).get('mode'),'login');
  await f.click(f.find('.auth-switch'));assert.equal(registration.hidden,false);assert.equal(f.loginForm.hidden,true);assert.equal(new URLSearchParams(f.location.search).get('period'),'90');
+});
+
+test('payment reauthentication keeps the existing-account instruction and hides new-purchase controls', async () => {
+ const f = signupFixture({mode:'login',period:180,order:returnedOrderId});
+ await flushAuth();
+ assert.equal(f.loginForm.hidden, false);
+ assert.equal(f.find('#register-form').hidden, true);
+ assert.equal(f.find('.auth-switch').hidden, true);
+ assert.match(f.intro.textContent, /тот же заказ/);
+ assert.equal(f.selected.textContent, '');
+ assert.equal(f.calls.some(call => call.path.endsWith('/plans')), false);
 });
 
 test('normal sign-in, forced password change, and session recovery keep one active account form',async()=>{
@@ -176,7 +257,7 @@ test('failed provider loading leaves manual sign-in available and preserves form
 
 test('signup summary retries failed prices and retains the selection when the language changes',async()=>{
  const f=signupFixture({planResponses:[new Error('offline'),{plans:[{days:90,priceMinor:80045}],available:false}]});await flushAuth();assert.match(f.selected.textContent,/Не удалось загрузить цену/);assert.ok(f.find('.auth-plan-retry'));await f.click(f.find('.auth-plan-retry'));assert.match(f.selected.textContent,/800,45/);assert.match(f.selected.textContent,/Оплата сейчас недоступна/);
- f.window.FPi18n.lang='en';f.dispatch('fp-languagechange');assert.match(f.selected.textContent,/RUB\s*800\.45/);assert.equal(new URLSearchParams(f.location.search).get('lang'),'en');assert.equal(new URLSearchParams(f.location.search).get('period'),'90');assert.equal(new URLSearchParams(f.location.search).get('next'),'/vpn/cabinet/?lang=ru#plans?period=90');assert.equal(f.find('.auth-plan-change').href,'/?lang=en#vpn-pricing');
+ f.window.FPi18n.lang='en';f.dispatch('fp-languagechange');assert.match(f.selected.textContent,/RUB\s*800\.45/);assert.equal(new URLSearchParams(f.location.search).get('lang'),'en');assert.equal(new URLSearchParams(f.location.search).get('period'),'90');assert.equal(new URLSearchParams(f.location.search).get('next'),'/vpn/cabinet/?lang=ru#plans?period=90');assert.equal(f.find('.auth-plan-change').href,'/vpn/?lang=en#vpn-pricing');
 });
 
 test('registration keeps terms consent and confirmation before the normal verified-login completion',async()=>{

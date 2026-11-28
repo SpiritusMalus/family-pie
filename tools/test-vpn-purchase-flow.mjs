@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {runInNewContext} from 'node:vm';
 const code=readFileSync(new URL('../site/vpn/cabinet-ui.js',import.meta.url),'utf8'),returnCode=readFileSync(new URL('../site/vpn/payment-return.js',import.meta.url),'utf8');
+const accountCode=readFileSync(new URL('../site/vpn/account.js',import.meta.url),'utf8');
 const id='01234567-89ab-4cde-8fab-0123456789ab';
 class Element{
  constructor(tag,text=''){this.tagName=tag.toUpperCase();this._text=String(text);this.children=[];this.dataset={};this.attributes={};this.events=new Map();this.classList={add:()=>{},remove:()=>{}};this.hidden=false;this.value='';}
@@ -13,6 +14,7 @@ class Element{
  setAttribute(name,value){this.attributes[name]=String(value);if(name.startsWith('data-'))this.dataset[name.slice(5).replace(/-([a-z])/g,(_,c)=>c.toUpperCase())]=String(value);}
  removeAttribute(name){delete this.attributes[name];if(name.startsWith('data-'))delete this.dataset[name.slice(5)];}
  addEventListener(name,fn){this.events.set(name,fn);}focus(){this.focused=true;}scrollIntoView(){}checkValidity(){return true;}reportValidity(){}
+ get isConnected(){return Boolean(this.parentElement);}
  all(){return this.children.flatMap(n=>[n,...n.all()]);}
  matches(selector){
   if(selector.startsWith('#'))return this.id===selector.slice(1);
@@ -40,9 +42,10 @@ function fixture({url='https://family-spy.ru/vpn/cabinet/?lang=ru#plans?period=1
   if(path==='friends')return {url:'https://example.invalid/invite',registered:0,paid:0,rewardsEnabled:false};
   if(path==='support')return {threads:[]};if(path==='news')return {posts:[]};if(path==='passkeys')return {passkeys:[]};if(path==='google'||path==='email')return {available:false};if(path==='sessions')return {sessions:[]};if(path==='push')return {available:false,devices:[]};throw new Error('Unexpected '+path);
  };
- const confirms=[];const context={window,document,location,history,URLSearchParams,Intl,Event,AbortSignal,Uint8Array,confirm:text=>{confirms.push(text);return typeof confirmNewOrder==='function'?confirmNewOrder():confirmNewOrder;},sessionStorage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},setInterval:()=>1,clearInterval:()=>{},crypto:{randomUUID:()=>id}};
+ const confirms=[];const context={window,document,location,history,URL,URLSearchParams,Intl,Event,AbortSignal,Uint8Array,requestAnimationFrame:()=>{},confirm:text=>{confirms.push(text);return typeof confirmNewOrder==='function'?confirmNewOrder():confirmNewOrder;},sessionStorage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},setInterval:()=>1,clearInterval:()=>{},crypto:{randomUUID:()=>id}};
  if(earlyReady)window.vpnAccountReady={api,me:{user:{account_id:account},subscription:sub}};
- runInNewContext(returnCode,context);runInNewContext(code,context);
+ window.vpnRecoveryEntry=true;
+ runInNewContext(accountCode,context);runInNewContext(returnCode,context);runInNewContext(code,context);
  const ready=earlyReady?new Promise(resolve=>setImmediate(resolve)):listeners.get('vpn-ready')[0]({detail:{api,me:{user:{account_id:account},subscription:sub}}});
  return {root,window,location,storage,calls,confirms,ready,setOrders:value=>allOrders=value,setSubscription:value=>sub=value,query:selector=>root.querySelector(selector),buttons:label=>root.all().filter(n=>n.tagName==='BUTTON'&&n.textContent===label),click:async element=>element.events.get('click')(),dispatch:(type,detail)=>window.dispatchEvent({type,detail})};
 }
@@ -58,6 +61,24 @@ test('pending payment shows the immutable order amount and resumes only that exi
  const pending={id,state:'pending',days:180,price_minor:126000,created_at:Date.now()},f=fixture({orders:[pending]});await f.ready;
  assert.equal(f.buttons('Перейти к оплате')[0].hidden,true);assert.match(f.query('.pending-checkout').textContent,/180 дней · 1\s?260/);assert.equal(f.calls.some(c=>c.path==='checkout'),false);
  await f.click(f.buttons('Продолжить оплату')[0]);assert.ok(f.calls.some(c=>c.path==='orders/'+id+'/resume'));assert.equal(f.calls.some(c=>c.path==='checkout'),false);assert.equal(f.location.hostname,'yoomoney.ru');
+});
+test('return prefers the referenced pending order even when another order has the same period',async()=>{
+ const other='11234567-89ab-4cde-8fab-0123456789ab';
+ const orders=[{id:other,state:'pending',days:180,price_minor:140000,created_at:Date.now()},{id,state:'pending',days:180,price_minor:126000,created_at:Date.now()}];
+ const f=fixture({url:'https://family-spy.ru/vpn/cabinet/#plans?order='+id+'&period=180',orders,check:()=>({order:orders[1]})});
+ await f.ready;assert.match(f.query('.pending-checkout').textContent,/180 дней · 1\s?260/);
+ await f.click(f.buttons('Продолжить оплату')[0]);assert.ok(f.calls.some(c=>c.path==='orders/'+id+'/resume'));assert.equal(f.calls.some(c=>c.path==='orders/'+other+'/resume'||c.path==='checkout'),false);
+});
+test('payment help keeps typed fields for the same account without putting either field in the link',async()=>{
+ const f=fixture();await f.ready;
+ const input=(page,label)=>page.root.all().find(n=>n.tagName==='INPUT'&&n.attributes['aria-label']===label);
+ const help=f.root.all().find(n=>n.tagName==='A'&&n.textContent==='Помощь с оплатой');
+ input(f,'Email для чека').value='checkout-draft@example.invalid';input(f,'Промокод').value='draft-promo';
+ await f.click(help);assert.equal(help.href,'/vpn/help/#payment-help-return');
+ const other=fixture({url:'https://family-spy.ru/vpn/cabinet/#plans?checkout=1',storage:new Map(f.storage),account:'another-account'});await other.ready;
+ assert.equal(input(other,'Email для чека').value,'fixture@example.invalid');assert.equal(input(other,'Промокод').value,'');
+ const back=fixture({url:'https://family-spy.ru/vpn/cabinet/#plans?checkout=1',storage:f.storage});await back.ready;
+ assert.equal(back.query('[data-days="180"]').dataset.selected,'true');assert.equal(input(back,'Email для чека').value,'checkout-draft@example.invalid');assert.equal(input(back,'Промокод').value,'draft-promo');assert.equal(back.storage.has('family-vpn-checkout-draft'),false);
 });
 test('a pending order discovered immediately before checkout blocks a second purchase',async()=>{
  const f=fixture();await f.ready;const pay=f.buttons('Перейти к оплате')[0];assert.equal(pay.disabled,false);f.setOrders([{id,state:'pending',days:90,price_minor:80000,created_at:Date.now()}]);await f.click(pay);assert.equal(f.calls.some(c=>c.path==='checkout'),false);assert.equal(pay.disabled,true);assert.equal(pay.hidden,true);assert.match(f.query('#account-message').textContent,/незавершённый платёж/);

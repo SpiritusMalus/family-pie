@@ -2,34 +2,51 @@
  'use strict';
  const validLang=value=>value==='ru'||value==='en';
  const validPeriod=value=>['30','90','180','365'].includes(String(value))?Number(value):null;
+ const orderPattern=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
+ function planParams(hash){
+  if(hash==='#plans')return new URLSearchParams();
+  return hash.startsWith('#plans?')?new URLSearchParams(hash.slice('#plans?'.length)):null;
+ }
+ function orderFromHash(hash){
+  const orders=planParams(hash)?.getAll('order');
+  return orders?.length===1&&orderPattern.test(orders[0])?orders[0]:null;
+ }
  // Accept only our cabinet path. A return destination must never choose a host or another page.
  function safeNext(value){
   if(typeof value!=='string'||value.length>1024||!/^\/vpn\/cabinet\/(?:\?[^#]*)?(?:#[^\s]*)?$/.test(value)||/[\\\s\u0000-\u001f\u007f]/.test(value))return null;
   const url=new URL(value,'https://family-spy.ru');
   if(url.pathname!=='/vpn/cabinet/'||url.origin!=='https://family-spy.ru')return null;
   for(const [key,item]of url.searchParams){if((key!=='lang'&&key!=='period')||(key==='lang'&&!validLang(item))||(key==='period'&&!validPeriod(item))||url.searchParams.getAll(key).length!==1)return null;}
-  const period=validPeriod(url.searchParams.get('period'));
+  const period=validPeriod(url.searchParams.get('period')),params=planParams(url.hash);
+  if(params?.has('order')&&!orderFromHash(url.hash)){
+   params.delete('order');
+   url.hash=params.size?'plans?'+params:'plans';
+  }
   if(period&&(!url.hash||url.hash==='#plans')){url.searchParams.delete('period');url.hash='plans?period='+period;}
   return url.pathname+url.search+url.hash;
  }
  function readAuth(source=location){
   const query=new URLSearchParams(source.search),next=safeNext(query.get('next')),nextURL=next?new URL(next,'https://family-spy.ru'):null;
-  const hash=nextURL?.hash||(source.pathname==='/vpn/cabinet/'?source.hash:'')||'',route=hash.slice(1).split('?')[0];
-  const period=validPeriod(query.get('period'))||(route==='plans'?validPeriod(new URLSearchParams(hash.split('?')[1]||'').get('period')):null);
+  const hash=nextURL?.hash||(source.pathname==='/vpn/cabinet/'?source.hash:'')||'',params=planParams(hash),order=orderFromHash(hash);
+  const period=validPeriod(params?.get('period'))||(!hash||params?validPeriod(query.get('period')):null);
   const lang=[query.get('lang'),nextURL?.searchParams.get('lang'),window.FPi18n?.lang].find(validLang)||null;
-  const mode=query.get('mode')==='login'||query.has('change')||query.has('reauth')||query.has('google_error')?'login':query.get('mode')==='register'||period?'register':'login';
-  return {mode,period,lang,next};
+  const mode=order||query.get('mode')==='login'||query.has('change')||query.has('reauth')||query.has('google_error')?'login':query.get('mode')==='register'||period?'register':'login';
+  return {mode,period,lang,next,order};
  }
  function cabinetURL(source=location){
   const state=readAuth(source),path=state.next||(source.pathname==='/vpn/cabinet/'?safeNext(source.pathname+(source.search||'')+(source.hash||'')):null)||'/vpn/cabinet/',url=new URL(path,'https://family-spy.ru');
   if(state.lang)url.searchParams.set('lang',state.lang);
-  if(state.period){url.searchParams.delete('period');url.hash='plans?period='+state.period;}
+  if(state.period){
+   const params=planParams(url.hash)||new URLSearchParams();
+   url.searchParams.delete('period');params.set('period',state.period);url.hash='plans?'+params;
+  }
   return url.pathname+url.search+url.hash;
  }
  function authURL(source=location){
   const state=readAuth(source),query=new URLSearchParams();
   if(state.lang)query.set('lang',state.lang);
-  if(state.period){query.set('mode','register');query.set('period',state.period);}
+  if(state.order)query.set('mode','login');
+  else if(state.period){query.set('mode','register');query.set('period',state.period);}
   if(source.pathname==='/vpn/cabinet/'||state.next||state.period)query.set('next',cabinetURL(source));
   return '/vpn/cabinet/auth/'+(query.size?'?'+query:'');
  }
@@ -39,7 +56,7 @@
   const path=user.role==='admin'?'/vpn/admin/':'/vpn/cabinet/';
   return path+(state.lang?'?lang='+state.lang:'');
  }
- window.vpnAuthFlow={read:readAuth,safeNext,cabinetURL,authURL,destination};
+ window.vpnAuthFlow={read:readAuth,safeNext,cabinetURL,authURL,destination,orderFromHash};
  const t=text=>window.FPi18n.t(text);
  const $=s=>document.querySelector(s);let csrf='',me,authVersion=0,passwordSetupOnly=false;
  const message=(x,tone='info')=>{const el=$('#account-message');if(el){el.dataset.tone=tone;el.textContent=x;}};
@@ -50,7 +67,7 @@
   try{d=await r.json();}catch{throw new Error('Сервис временно недоступен. Повтори позже или напиши в поддержку.');}
   if(!r.ok){const e=new Error(d.error||'Сервис временно недоступен');e.status=r.status;throw e;}
   if(d.csrf&&version===authVersion)csrf=d.csrf;
-  if(path==='logout'){window.vpnPurchaseIntent?.clear();try{sessionStorage.removeItem('family-vpn-purchase-v2');sessionStorage.removeItem('family-vpn-pending-order');}catch{}}
+  if(path==='logout'){window.vpnPurchaseIntent?.clear();try{sessionStorage.removeItem('family-vpn-purchase-v2');sessionStorage.removeItem('family-vpn-pending-order');sessionStorage.removeItem('family-vpn-checkout-draft');}catch{}}
   return d;
  }
  function el(tag,text,cls){const e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(cls)e.className=cls;return e;}
