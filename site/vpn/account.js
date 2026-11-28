@@ -98,7 +98,48 @@
   finally{button.disabled=false;}
  });
  $('#admin-search')?.addEventListener('input',()=>{const q=$('#admin-search').value.trim().toLowerCase();document.querySelectorAll('.admin-user').forEach(r=>r.hidden=!r.dataset.login.includes(q));});
+ if($('#admin-users'))window.addEventListener('pagehide',()=>{
+  document.querySelectorAll('.admin-subscription-link[open]').forEach(details=>{
+   details.open=false;
+   details.lastElementChild.replaceChildren();
+  });
+ });
+ function adminSubscriptionLink(accountId){
+  const details=el('details',undefined,'admin-subscription-link');
+  const body=el('div');
+  details.append(el('summary','Ссылка подключения'),body);
+  let revision=0;
+  details.addEventListener('toggle',async()=>{
+   const request=++revision;
+   body.replaceChildren();
+   if(!details.open)return;
+   const status=el('p','Загружаем ссылку…','muted');
+   status.setAttribute('role','status');
+   body.append(status);
+   try{
+    const {url}=await api('admin/users/'+encodeURIComponent(accountId)+'/subscription-link');
+    if(!details.isConnected||!details.open||request!==revision)return;
+    if(!url){status.textContent='Нет активной ссылки подключения.';return;}
+    const label=el('label','Персональная ссылка','form-row');
+    const field=el('textarea');
+    field.readOnly=true;field.rows=2;field.spellcheck=false;field.value=url;
+    label.append(field);
+    const copy=el('button','Скопировать ссылку','btn small secondary');
+    copy.type='button';
+    copy.addEventListener('click',async()=>{
+     try{await navigator.clipboard.writeText(url);status.textContent='Ссылка скопирована.';}
+     catch{field.focus();field.select();status.textContent='Ссылка выделена. Скопируй её вручную.';}
+    });
+    status.textContent='';
+    body.replaceChildren(label,copy,status);
+   }catch(error){
+    if(details.isConnected&&details.open&&request===revision)status.textContent=error.status===401?'Сессия истекла. Войди снова.':'Не удалось загрузить ссылку. Открой раздел ещё раз.';
+   }
+  });
+  return details;
+ }
  async function adminList(){const d=await api('admin/users');const target=$('#admin-users');target.replaceChildren();for(const u of d.users){if(u.role==='admin')continue;const row=el('article',undefined,'admin-user');row.dataset.login=u.login.toLowerCase();const heading=el('h3',u.login);heading.dataset.fpNoI18n='';row.append(heading);const state=el('p',`${u.deleted?'Удалена':u.enabled&&(u.unlimited||u.expires_at>Date.now())?'Активна':'Неактивна'} · ${date(u)} · ${u.sync_state==='awaiting_payment'?'Ожидает оплаты ЮKassa':u.sync_state==='synced'?'Применено на VPN':u.sync_state==='error'?'Ошибка применения, проверь сервер':'Ожидает применения'}`,'muted');row.append(state);
+  row.append(adminSubscriptionLink(u.account_id));
   const form=el('form');const label=el('label','Доступ до');const input=el('input');input.type='date';if(u.expires_at)input.value=new Date(u.expires_at).toISOString().slice(0,10);label.append(input);form.append(label);const unlimited=el('input');unlimited.type='checkbox';unlimited.checked=Boolean(u.unlimited);unlimited.style.width='auto';const ul=el('label');ul.append(unlimited,document.createTextNode(' Без ограничения срока'));if(u.allow_unlimited)form.append(ul);else input.required=true;const save=el('button','Сохранить','btn small');save.type='submit';form.append(save);
   form.addEventListener('submit',async e=>{e.preventDefault();save.disabled=true;try{await api('admin/users/'+u.account_id,'PATCH',{expiresAt:input.value?Date.parse(input.value+'T23:59:59.000Z'):0,unlimited:unlimited.checked,enabled:true,deleted:false});await adminList();}catch(err){message(err.message,'error');}finally{save.disabled=false;}});
   const remove=el('button','Удалить подписку','btn small secondary');remove.type='button';remove.addEventListener('click',async()=>{if(!confirm(t('Отключить подписку этого пользователя? Запись сохранится для восстановления.')))return;try{await api('admin/users/'+u.account_id,'DELETE',{});await adminList();}catch(err){message(err.message,'error');}});form.append(remove);row.append(form);
