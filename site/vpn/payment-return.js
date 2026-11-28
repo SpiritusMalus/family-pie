@@ -20,8 +20,7 @@
   };
   window.vpnRememberCheckout = (id,days) => window.vpnPurchaseIntent.rememberOrder(id,days);
   window.vpnPaymentReturn = ({api, refreshSubscription, refreshOrders, getSubscription, status, onOrder=()=>{}}) => {
-    const incoming = new URLSearchParams(location.hash.split('?')[1] || '').get('order');
-    const order = valid(incoming) ? incoming : window.vpnPurchaseIntent.order;
+    const order = window.vpnAuthFlow.orderFromHash(location.hash) || window.vpnPurchaseIntent.order;
     if (!valid(order) && !(getSubscription().payment_confirmed && getSubscription().sync_state !== 'synced')) return;
     let busy = false, stopped = false, attempts = 0, timer, overviewShown=false;
     function stop() {
@@ -59,8 +58,10 @@
           status('Ждём подтверждение платежа от ЮKassa. После оплаты подключение появится автоматически.');
         }
       } catch (error) {
-        status(error.message,'error');
-        if ([400,403,404].includes(error.status)) { window.vpnPurchaseIntent.forgetOrder(order);stop(); }
+        if ([400,403,404].includes(error.status)) {
+          window.vpnPurchaseIntent.forgetOrder(order);stop();
+          status(valid(order)?'Не удалось открыть заказ. Проверь, что вошёл в аккаунт, с которого начал оплату.':error.message,'error');
+        } else status(error.message,'error');
       } finally {
         busy = false;
         if (++attempts >= 36 && !stopped) {

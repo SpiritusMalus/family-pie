@@ -7,6 +7,7 @@
  const when=n=>new Date(n).toLocaleString(locale());
  const recoverySettings='#settings?section=recovery-email';
  const recoveryReminder='family-vpn-recovery-reminder';
+ const checkoutDraftKey='family-vpn-checkout-draft';
  function button(text,action,secondary=false){const b=node('button',text,'btn'+(secondary?' secondary':''));b.type='button';b.addEventListener('click',async()=>{b.disabled=true;try{await action();}catch(e){status(e.name==='TimeoutError'?'Сервис не ответил. Проверь соединение и повтори вход.':e.message,'error');}finally{b.disabled=b.dataset.locked==='true';}});return b;}
  function status(text,tone='info'){let n=$('#account-message');if(!n){n=node('p',undefined,'cab-status');n.id='account-message';n.setAttribute('role','status');$('#main')?.prepend(n);}n.classList.add('cab-status');n.dataset.tone=['info','success','error'].includes(tone)?tone:'info';n.textContent=text;}
  function speedSaber(){
@@ -156,8 +157,8 @@
    if($('#telegram-login-confirm')?.hidden===false){target.hidden=true;$('#login-form').hidden=true;return;}
    mode=value==='register'?'register':'login';const changing=!$('#password-form').hidden;window.vpnPasswordRecovery?.setAuthMode(mode,changing);target.hidden=changing||Boolean(window.vpnPasswordRecovery?.active);if(changing||window.vpnPasswordRecovery?.active)return;
    const registering=mode==='register';form.hidden=!registering;$('#login-form').hidden=registering;alternatives.hidden=registering;
-   $('#auth-title').textContent=registering?'Создать аккаунт':'Вход в аккаунт';document.title=registering?'Регистрация — Family VPN':'Вход — Family VPN';switchMode.textContent=registering?'Уже есть аккаунт? Войти':'Нет аккаунта? Создать аккаунт';
-   if(intro)intro.textContent=registering?(flow.period?'Создай аккаунт, затем переходи к оплате выбранной подписки.':'Создай аккаунт, чтобы выбрать подписку и подключить устройства.'):'Войди, чтобы открыть свою подписку и настройки.';
+   $('#auth-title').textContent=registering?'Создать аккаунт':'Вход в аккаунт';document.title=registering?'Регистрация — Family VPN':'Вход — Family VPN';switchMode.textContent=registering?'Уже есть аккаунт? Войти':'Нет аккаунта? Создать аккаунт';switchMode.hidden=Boolean(flow.order);
+   if(intro)intro.textContent=flow.order?'Войди в аккаунт, с которого начал оплату. После входа откроется тот же заказ.':registering?(flow.period?'Создай аккаунт, затем переходи к оплате выбранной подписки.':'Создай аккаунт, чтобы выбрать подписку и подключить устройства.'):'Войди, чтобы открыть свою подписку и настройки.';
    if(label)label.textContent=registering?'Подключение появится после подтверждения оплаты.':'Ключ входа и подтверждённая почта доступны в других способах входа.';
    if(focus){const q=new URLSearchParams(location.search);q.set('mode',mode);history.replaceState(null,'',location.pathname+'?'+q+location.hash);status('');(registering?login:$('#login')).focus();}
   }
@@ -170,10 +171,10 @@
    const plan=planData?.plans?.find(p=>p.days===flow.period&&Number.isSafeInteger(p.priceMinor)&&p.priceMinor>0);if(plan)priceLine.append(node('span',new Intl.NumberFormat(window.FPi18n?.lang==='en'?'en-US':'ru-RU',{style:'currency',currency:'RUB',minimumFractionDigits:0,maximumFractionDigits:2}).format(plan.priceMinor/100)));
    selected.append(priceLine);if(plan){selected.append(node('p','Любое количество устройств','muted'));if(!planData.available)selected.append(node('p','Оплата сейчас недоступна. Попробуй позже или напиши в поддержку.','auth-plan-notice'));}
    else selected.append(node('p',planError?'Не удалось загрузить цену. Попробуй ещё раз.':planData?'Этот тариф сейчас недоступен. Выбери другой период.':'Загружаем цену…','muted'));
-   changePlan.href='/?lang='+(window.FPi18n?.lang||flow.lang||'ru')+'#vpn-pricing';selected.append(changePlan);if(planError)selected.append(retry);
+   changePlan.href='/vpn/?lang='+(window.FPi18n?.lang||flow.lang||'ru')+'#vpn-pricing';selected.append(changePlan);if(planError)selected.append(retry);
   }
   async function loadPlan(){planError=false;renderPlan();try{planData=await rawApi('plans');if(!Array.isArray(planData.plans))throw new Error('Invalid plans');}catch{planError=true;planData=undefined;}renderPlan();}
-  window.addEventListener('fp-languagechange',()=>{const q=new URLSearchParams(location.search);q.set('lang',window.FPi18n.lang);history.replaceState(null,'',location.pathname+'?'+q+location.hash);setMode(mode);renderPlan();google.href='/vpn/api/google/start?next='+encodeURIComponent(window.vpnLoginDestination?.({role:'user'})||'/vpn/cabinet/');});if(flow.period)loadPlan();
+  window.addEventListener('fp-languagechange',()=>{const q=new URLSearchParams(location.search);q.set('lang',window.FPi18n.lang);history.replaceState(null,'',location.pathname+'?'+q+location.hash);setMode(mode);if(!flow.order)renderPlan();google.href='/vpn/api/google/start?next='+encodeURIComponent(window.vpnLoginDestination?.({role:'user'})||'/vpn/cabinet/');});if(flow.period&&!flow.order)loadPlan();
  }
  let cabinetStarted=false;
  async function cabinetReady(event){
@@ -189,12 +190,37 @@
    await subscription();
    const home=$('[data-screen="home"]'),routes=home.querySelector('.cab-section');if(routes){routes.replaceChildren(node('h2','Маршруты в твоём профиле'),node('p','Личная подписка содержит доступные пути подключения. После импорта выбери маршрут в VPN-приложении. Проверить свою сеть можно в разделе «Диагностика».'));}
 
-   const intent=window.vpnPurchaseIntent,savedPeriod=intent.bind(me.user.account_id),incomingParams=new URLSearchParams(location.hash.split('?')[1]||''),returnedOrder=incomingParams.get('order');
+   const intent=window.vpnPurchaseIntent,account=me.user.account_id,savedPeriod=intent.bind(account),incomingParams=new URLSearchParams(location.hash.split('?')[1]||''),returnedOrder=window.vpnAuthFlow.orderFromHash(location.hash);
+   const checkoutOrder=returnedOrder||intent.order;
    const requestedPeriod=Number(incomingParams.get('period')||new URLSearchParams(location.search).get('period')),explicitPeriod=[30,90,180,365].includes(requestedPeriod)?requestedPeriod:null;
    const planScreen=screen('plans','Подписка','Выбери период. Новый срок добавится к действующему после подтверждения оплаты.');
    const grid=node('div',undefined,'plans'),checkout=section('Оплата','Карту или СБП выбираешь на защищённой странице ЮKassa. Автоматических списаний нет.');
    const telegramInfo=node('p','Подписка, продление и помощь доступны в Telegram. Подключи бота после оплаты.','checkout-telegram muted');checkout.append(telegramInfo);
-   const email=field(checkout,'Email для чека','email',profile.receipt_email),promo=field(checkout,'Промокод'),selection=node('p'),message=node('p'),pendingNotice=node('div',undefined,'pending-checkout');
+   const promoFields=node('div',undefined,'checkout-promo');
+   const email=field(checkout,'Email для чека','email',profile.receipt_email),promo=field(promoFields,'Промокод'),selection=node('p'),message=node('p'),pendingNotice=node('div',undefined,'pending-checkout');
+   const promoMessage=node('p',undefined,'checkout-promo-message');promoMessage.setAttribute('role','status');promoMessage.hidden=true;
+   email.maxLength=254;email.autocomplete='email';
+   function setPromoMessage(text){promoMessage.textContent=text;promoMessage.hidden=!text;}
+   const promoCheck=button('Проверить промокод',async()=>{
+    setPromoMessage('');
+    const code=promo.value.trim();
+    if(!code){promo.focus();setPromoMessage('Введи промокод');return;}
+    try{const result=await api('promo','POST',{code});if(code===promo.value.trim())setPromoMessage('Скидка '+result.percent+'%. Сумма будет сохранена в заказе.');}
+    catch(error){if(code===promo.value.trim())setPromoMessage(error.message);}
+   },true);
+   promoFields.append(promoCheck,promoMessage);checkout.append(promoFields);
+   try{
+    const value=sessionStorage.getItem(checkoutDraftKey);
+    sessionStorage.removeItem(checkoutDraftKey);
+    const saved=JSON.parse(value);
+    if(saved?.account===account){
+     if(typeof saved.email==='string')email.value=saved.email.slice(0,254);
+     if(typeof saved.promo==='string')promo.value=saved.promo;
+    }
+   }catch{/* Without session storage the checkout still works. */}
+   window.addEventListener('pageshow',event=>{
+    if(event.persisted)try{sessionStorage.removeItem(checkoutDraftKey);}catch{/* The restored page already has its fields. */}
+   });
    message.setAttribute('role','status');pendingNotice.setAttribute('role','status');
    let selected=null,key=null,pendingOrders=[],ordersKnown=false,userSelected=false,checkoutBusy=false,newOrderFields=false,lastOrders=[];const resumeUnavailable=new Set();
    const pay=button('Перейти к оплате',()=>beginCheckout());
@@ -207,26 +233,36 @@
     if(!plans.available||me.subscription.unlimited)throw new Error('Оплата сейчас недоступна. Попробуй позже или напиши в поддержку.');
     if(!email.value||!email.checkValidity()){email.reportValidity();throw new Error('Укажи корректный email для чека');}
     const checkoutDays=selected.days;key=key||crypto.randomUUID();const r=await api('checkout','POST',{days:checkoutDays,email:email.value,promo:promo.value.trim()||undefined,requestKey:key,lang:window.FPi18n?.lang||'ru'});
+    try{sessionStorage.removeItem(checkoutDraftKey);}catch{/* Optional draft. */}
     window.vpnRememberCheckout(r.orderId,checkoutDays);location.href=r.url;
     }catch(error){checkoutBusy=false;refreshCheckout();throw error;}
    }
-   pay.disabled=true;email.required=true;email.addEventListener('input',()=>key=null);promo.addEventListener('input',()=>key=null);checkout.append(selection,pendingNotice,pay,message);const paymentHelp=node('a','Помощь с оплатой','support-nav-link');paymentHelp.href='/vpn/help/';checkout.append(paymentHelp);
+   pay.disabled=true;email.required=true;email.addEventListener('input',()=>key=null);promo.addEventListener('input',()=>{key=null;setPromoMessage('');});checkout.append(selection,pendingNotice,pay,message);
+   function paymentHelpLink(className){
+    const link=node('a','Помощь с оплатой',className);
+    link.href='/vpn/help/#payment-help-return';
+    link.addEventListener('click',()=>{
+     if(checkout.isConnected)try{sessionStorage.setItem(checkoutDraftKey,JSON.stringify({account,email:email.value,promo:promo.value}));}catch{/* Optional draft. */}
+    });
+    return link;
+   }
+   checkout.append(paymentHelpLink('support-nav-link'));
    function rememberSelection(days){
     intent.select(days);const query=new URLSearchParams(location.search);query.set('period',days);
     history.replaceState(null,'',location.pathname+'?'+query+location.hash);
    }
    function refreshCheckout(){
     pay.disabled=checkoutBusy||!selected||!plans.available||Boolean(me.subscription.unlimited)||!ordersKnown||pendingOrders.length>0;pay.dataset.locked=String(pay.disabled);
-    pay.hidden=pendingOrders.length>0;email.parentElement.hidden=promo.parentElement.hidden=pendingOrders.length>0&&!newOrderFields;email.disabled=promo.disabled=checkoutBusy;grid.querySelectorAll('button').forEach(b=>b.disabled=checkoutBusy);
+    pay.hidden=pendingOrders.length>0;email.parentElement.hidden=promoFields.hidden=pendingOrders.length>0&&!newOrderFields;email.disabled=promo.disabled=promoCheck.disabled=checkoutBusy;promoCheck.dataset.locked=String(checkoutBusy);grid.querySelectorAll('button').forEach(b=>b.disabled=checkoutBusy);
     pendingNotice.replaceChildren();pendingNotice.hidden=!pendingOrders.length;
     if(pendingOrders.length){
-     const order=pendingOrders.find(o=>o.days===selected?.days)||pendingOrders[0];
+     const order=pendingOrders.find(o=>!userSelected&&o.id===checkoutOrder)||pendingOrders.find(o=>o.days===selected?.days)||pendingOrders[0];
      pendingNotice.append(node('h3','Незавершённая оплата'),node('p',order.days+' дней · '+orderMoney(order)),node('p',order.currency==='XTR'?'Оплата Stars ожидает подтверждения в Telegram.':'У тебя есть незавершённый платёж. Продолжи его или проверь статус перед новой покупкой.','muted'));
      if(order.currency==='XTR'){resumeUnavailable.add(order.id);const bot=node('a','Открыть оплату в Telegram','btn');bot.href='https://t.me/family_pie_vpn_bot';bot.target='_blank';bot.rel='noopener noreferrer';pendingNotice.append(bot);}else pendingNotice.append(button('Продолжить оплату',()=>resumeOrder(order.id)));
      if(selected&&selected.days!==order.days)pendingNotice.append(node('p','Выбран другой тариф. Для него нужен отдельный заказ.','muted'));
      if(selected&&(resumeUnavailable.has(order.id)||selected.days!==order.days)){
       pendingNotice.append(button('Создать другой заказ',async()=>{
-       newOrderFields=true;refreshCheckout();promoCheck.hidden=false;
+       newOrderFields=true;refreshCheckout();
        if(!email.value||!email.checkValidity()){email.focus();email.reportValidity();throw new Error('Укажи email для чека. Затем снова нажми «Создать другой заказ».');}
        const t=text=>window.FPi18n?.t(text)||text;
        if(!confirm(t('Создать другой заказ?')+'\n\n'+t(selected.days+' дней · '+money(selected.priceMinor))+'\n\n'+t('Предыдущий платёж не отменится. Оплати только один заказ, чтобы избежать двойной покупки.')))return;
@@ -243,7 +279,9 @@
     grid.querySelectorAll('[data-selected]').forEach(c=>c.removeAttribute('data-selected'));grid.querySelector('[data-days="'+p.days+'"]')?.setAttribute('data-selected','true');refreshCheckout();
    }
    function recoverOrder(order){
-    if(order?.id===returnedOrder&&!explicitPeriod&&!userSelected){const plan=plans.plans.find(p=>p.days===order.days);if(plan)selectPlan(plan,false);}
+    if(order?.id!==returnedOrder||userSelected)return;
+    if(order.state==='pending'&&intent.order!==order.id)intent.rememberOrder(order.id,order.days);
+    if(selected?.days!==order.days){const plan=plans.plans.find(p=>p.days===order.days);if(plan)selectPlan(plan,false);}
    }
    window.addEventListener('vpn-plan-selection',e=>{const p=plans.plans.find(p=>p.days===e.detail.days);if(p)selectPlan(p);});
    for(const p of plans.plans){
@@ -256,7 +294,6 @@
    if(!plans.plans.length)grid.append(node('p','Тарифы сейчас недоступны. Попробуй позже или напиши в поддержку.','muted'));
    if(!plans.available)message.textContent='Оплата сейчас недоступна. Попробуй позже или напиши в поддержку.';
    if(me.subscription.unlimited){message.textContent='У тебя подписка без ограничения срока. Продление не требуется.';const current=section('Подписка без ограничения срока','Продление не требуется.'),connection=node('a','Открыть моё подключение','btn');connection.href='#home';current.append(connection);planScreen.append(current);}else planScreen.append(grid,checkout);
-   const promoCheck=button('Проверить промокод',async()=>{if(!promo.value.trim())throw new Error('Введи промокод');const p=await api('promo','POST',{code:promo.value});message.textContent='Скидка '+p.percent+'%. Сумма будет сохранена в заказе.';key=null;},true);checkout.append(promoCheck);
    const historyPanel=section('История платежей');planScreen.append(historyPanel);
    async function checkedOrder(order){
     recoverOrder(order);await orders();await subscription();
@@ -274,7 +311,7 @@
     }
    }
    async function orders(){
-    const data=await api('orders');lastOrders=data.orders;pendingOrders=data.orders.filter(o=>o.state==='pending');ordersKnown=true;promoCheck.hidden=pendingOrders.length>0&&!newOrderFields;
+    const data=await api('orders');lastOrders=data.orders;pendingOrders=data.orders.filter(o=>o.state==='pending');ordersKnown=true;
     for(const order of data.orders)recoverOrder(order);
     refreshCheckout();renderOrderHistory(data.orders);return data.orders;
    }
@@ -285,7 +322,7 @@
      if(o.state==='pending'){
       if(o.currency==='XTR'){const bot=node('a','Открыть оплату в Telegram','btn secondary');bot.href='https://t.me/family_pie_vpn_bot';bot.target='_blank';bot.rel='noopener noreferrer';row.append(bot);}else row.append(button('Продолжить оплату',()=>resumeOrder(o.id)));
       row.append(button('Проверить',async()=>{const checked=await api('orders/'+o.id+'/check','POST',{});await checkedOrder(checked.order);},true));
-      const help=node('a','Помощь с оплатой','btn secondary small');help.href='/vpn/help/';row.append(help);
+      row.append(paymentHelpLink('btn secondary small'));
      }
      historyPanel.append(row);
     }
@@ -303,6 +340,12 @@
    const setPassword=section('Установить пароль','Перед установкой повтори вход: подтверждение действует5 минут. Другие сессии завершатся.'),next=field(setPassword,'Новый пароль','password'),repeat=field(setPassword,'Повтори новый пароль','password');next.autocomplete=repeat.autocomplete='new-password';setPassword.append(button('Установить новый пароль',async()=>{if(next.value!==repeat.value)throw new Error('Пароли не совпадают');await api('password/set','POST',{next:next.value});location.href=window.vpnLoginDestination?.(me.user)||'/vpn/cabinet/';},true));settings.append(setPassword);settings.querySelectorAll('p').forEach(p=>{if(p.textContent.includes('Войди по логину и паролю или используй добавленный ключ входа'))p.textContent='Пароль и ключи входа доступны. Список подключённых способов — ниже.';});
    const technical=screen('technical','Что с подключением?','Измеряем текущий канал браузер → наш сервер. Это HTTP-задержка и скорость тестовой передачи, не ICMP и не отдельная проверка каждого VPN-маршрута.');const diagnostic=section('Проверка сети'),metrics=node('div'),saber=speedSaber(),test=button('Начать проверку',async()=>{saber.start();diagnostic.setAttribute('aria-busy','true');metrics.replaceChildren();try{const times=[];let d;for(let n=0;n<5;n++){const start=performance.now();d=await api('diagnostics?t='+Date.now());times.push(performance.now()-start);}const average=times.reduce((a,b)=>a+b,0)/times.length,jitter=times.slice(1).reduce((sum,x,n)=>sum+Math.abs(x-times[n]),0)/(times.length-1);saber.stage('Проверяем загрузку…',.35);const start=performance.now(),r=await fetch('/vpn/api/diagnostics/download',{credentials:'same-origin',cache:'no-store'});if(!r.ok)throw new Error('Тест передачи недоступен');const bytes=(await r.arrayBuffer()).byteLength,download=bytes*8/(performance.now()-start)/1000;saber.stage('Проверяем отправку…',.7);const data='x'.repeat(16384),upStart=performance.now();await api('diagnostics/upload','POST',{data});const upload=data.length*8/(performance.now()-upStart)/1000;saber.finish();metrics.replaceChildren(node('p','Задержка HTTP: '+Math.round(average)+' мс · Джиттер: '+Math.round(jitter)+' мс'),node('p','Загрузка теста: '+download.toFixed(2)+' Мбит/с · Отправка: '+upload.toFixed(2)+' Мбит/с'),node('p',d.exitRequest===null?'Определить VPN по адресу этого запроса нельзя. Проверь подключение в приложении.':d.exitRequest?'Этот запрос пришёл с адреса нашего VPN-выхода.':'Запрос пришёл с другого адреса. Проверь подключение в VPN-приложении.'));}catch(error){saber.fail();throw error;}finally{diagnostic.setAttribute('aria-busy','false');}});diagnostic.append(test,saber.element,metrics);technical.append(diagnostic);
    setupRecoveryEmail(settings,api,me.user.account_id,mail);
+   if(returnedOrder||incomingParams.get('checkout')==='1')requestAnimationFrame(()=>{
+    if(planScreen.hidden||!checkout.isConnected)return;
+    const target=returnedOrder&&pendingOrders.some(o=>o.id===returnedOrder)?pendingNotice:!returnedOrder?checkout:null;
+    const focusTarget=target===pendingNotice?target:target?.querySelector('h2');
+    if(focusTarget){focusTarget.tabIndex=-1;focusTarget.focus({preventScroll:true});target.scrollIntoView({block:'start'});}
+   });
   }catch(e){status(e.message);}finally{document.body.classList.remove('account-loading');}
  }
  window.addEventListener('vpn-ready',cabinetReady);
