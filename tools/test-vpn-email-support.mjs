@@ -20,6 +20,7 @@ test('public support is included in the customer build with readable mail fallba
  const help=await readFile(resolve(output,'vpn/help/index.html'),'utf8');
  assert.doesNotMatch(help,/(?:src="[^"]*(?:account|telegram-entry|password-recovery|cabinet-ui)\.js)|(?:\/vpn\/api\/)/);
  assert.match(help,/Вход в кабинет и Telegram не нужны/);assert.match(help,/Не присылай пароль, коды входа, личную VPN-ссылку или данные карты/);
+ assert.match(help,/Укажи логин, если помнишь/);assert.match(help,/Не помнишь логин и почту\? Напиши с любого доступного адреса\./);
  assert.match(await readFile(resolve(output,'vpn/cabinet/index.html'),'utf8'),/id="cabinet-load-recovery"[^>]*>[\s\S]*?href="\/vpn\/help\/"/);
  for(const route of ['index.html','vpn/index.html'])assert.match(await readFile(resolve(output,route),'utf8'),/<a[^>]*href="\/vpn\/help\/"/);
  const sw=await readFile(resolve(output,'vpn/sw.js'),'utf8');assert.match(sw,/family-vpn-shell-20261028-email-address/);assert.doesNotMatch(sw,/support-email\.js/);assert.match(sw,/'\/i18n\/language\.css'/);

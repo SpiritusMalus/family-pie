@@ -5,6 +5,8 @@
  const money=n=>new Intl.NumberFormat(locale(),{style:'currency',currency:'RUB'}).format(n/100);
  const orderMoney=o=>o.currency==='XTR'?new Intl.NumberFormat(locale()).format(o.payment_amount)+' Stars':money(o.price_minor);
  const when=n=>new Date(n).toLocaleString(locale());
+ const recoverySettings='#settings?section=recovery-email';
+ const recoveryReminder='family-vpn-recovery-reminder';
  function button(text,action,secondary=false){const b=node('button',text,'btn'+(secondary?' secondary':''));b.type='button';b.addEventListener('click',async()=>{b.disabled=true;try{await action();}catch(e){status(e.name==='TimeoutError'?'Сервис не ответил. Проверь соединение и повтори вход.':e.message,'error');}finally{b.disabled=b.dataset.locked==='true';}});return b;}
  function status(text,tone='info'){let n=$('#account-message');if(!n){n=node('p',undefined,'cab-status');n.id='account-message';n.setAttribute('role','status');$('#main')?.prepend(n);}n.classList.add('cab-status');n.dataset.tone=['info','success','error'].includes(tone)?tone:'info';n.textContent=text;}
  function speedSaber(){
@@ -27,6 +29,103 @@
  function emailContact(){const contact=node('div',undefined,'support-email');contact.dataset.emailSupport='';const address=node('a','support@family-pie.ru','support-email-address');address.href='mailto:support@family-pie.ru';address.setAttribute('data-fp-no-i18n','');contact.append(address);return contact;}
  function screen(key,title,copy){const s=$(`[data-screen="${key}"]`);s.replaceChildren();const h=node('div',undefined,'cab-head');h.append(node('h1',title));if(copy)h.append(node('p',copy));s.append(h);return s;}
  async function formAction(form,action){form.addEventListener('submit',async e=>{e.preventDefault();const b=e.submitter;b.disabled=true;try{await action();}catch(err){status(err.message,'error');}finally{b.disabled=false;}});}
+ function setupRecoveryEmail(settings,api,accountId,mail){
+  const panel=section('Восстановление доступа');panel.id='recovery-email';
+  const title=panel.querySelector('h2');title.tabIndex=-1;settings.querySelector('.cab-head').after(panel);
+  let reminder=null;
+  function dismissReminder(){
+   reminder?.remove();reminder=null;
+   try{if(sessionStorage.getItem(recoveryReminder)===String(accountId))sessionStorage.removeItem(recoveryReminder);}catch{/* The reminder is optional. */}
+  }
+  function routeRecovery(){
+   if(reminder){
+    const active=$('[data-screen]:not([hidden])');
+    if(active&&active!==settings)active.querySelector('.cab-head').after(reminder);
+    else reminder.remove();
+   }
+   if(location.hash===recoverySettings){
+    title.focus({preventScroll:true});panel.scrollIntoView({block:'start'});
+   }
+  }
+  window.addEventListener('hashchange',routeRecovery);
+  requestAnimationFrame(routeRecovery);
+  if(!mail.available){
+   panel.append(node('p','Подтверждение почты сейчас недоступно. Попробуй позже.','muted'));
+   return;
+  }
+  let showReminder,verifiedEmail=mail.email,challenge;
+  try{showReminder=sessionStorage.getItem(recoveryReminder)===String(accountId);}catch{showReminder=true;}
+  if(showReminder&&verifiedEmail)dismissReminder();
+  if(showReminder&&!verifiedEmail){
+   reminder=section('Добавь почту для восстановления','С подтверждённой почтой можно войти без логина и восстановить пароль.');
+   const link=node('a','Подключить почту','btn small');link.href=recoverySettings;
+   const actions=node('div',undefined,'cab-actions');
+   actions.append(link,button('Позже',()=>{
+    const heading=reminder.previousElementSibling?.querySelector('h1');
+    dismissReminder();
+    if(heading){heading.tabIndex=-1;heading.focus({preventScroll:true});}
+   },true));reminder.append(actions);
+  }
+  const state=node('p',undefined,'muted');state.setAttribute('role','status');
+  function showEmailState(){
+   state.textContent=verifiedEmail?'Почта подтверждена':'Почта для восстановления не подтверждена';
+   if(verifiedEmail){
+    const email=node('bdi',verifiedEmail);email.dataset.fpNoI18n='';state.append(' · ',email);
+   }
+  }
+  showEmailState();
+  panel.append(state,node('p','Подтверди почту кодом из письма. Email для чека сохраняется отдельно.','muted'));
+  const address=field(panel,'Email для входа и восстановления','email',verifiedEmail||'');
+  address.autocomplete='email';address.required=true;address.maxLength=254;
+  const code=field(panel,'Код из письма');code.inputMode='numeric';code.autocomplete='one-time-code';code.maxLength=8;
+  const pending=node('p','Проверь входящие и спам. Если кода нет, проверь написание адреса.','muted');
+  const reauth=node('a','Повтори вход, чтобы продолжить','btn secondary');
+  reauth.href='/vpn/cabinet/auth/?reauth=1&next='+encodeURIComponent('/vpn/cabinet/'+recoverySettings);
+  reauth.hidden=true;
+  function showPending(){
+   code.parentElement.hidden=confirmEmail.hidden=pending.hidden=!challenge;
+   code.value='';
+  }
+  function handleEmailError(error){
+   if(error.message==='Повтори вход перед изменением способов входа')reauth.hidden=false;
+   throw error;
+  }
+  address.addEventListener('input',()=>{
+   if(challenge&&address.value.trim().toLowerCase()!==challenge.address){challenge=undefined;showPending();}
+  });
+  const send=button('Отправить код',async()=>{
+   address.value=address.value.trim();
+   if(!address.reportValidity())return;
+   const requestedAddress=address.value.toLowerCase();
+   confirmEmail.disabled=true;reauth.hidden=true;
+   try{
+    const {challengeId}=await api('email','POST',{email:requestedAddress});
+    if(address.value.trim().toLowerCase()!==requestedAddress)return;
+    challenge={id:challengeId,address:requestedAddress};showPending();code.focus();
+    status('Запрос на подтверждение принят. Проверь входящие и папку «Спам».');
+   }catch(error){handleEmailError(error);}
+   finally{confirmEmail.disabled=false;}
+  },true);
+  const confirmEmail=button('Подтвердить email',async()=>{
+   if(!challenge)return;
+   if(!/^[0-9]{8}$/.test(code.value.trim())){code.focus();throw new Error('Введи 8 цифр из письма.');}
+   send.disabled=address.disabled=unlink.disabled=true;reauth.hidden=true;
+   try{
+    await api('email/confirm','POST',{challengeId:challenge.id,code:code.value.trim()});
+    address.value=verifiedEmail=challenge.address;challenge=undefined;showPending();showEmailState();
+    unlink.hidden=false;dismissReminder();title.focus();
+    status('');
+   }catch(error){handleEmailError(error);}
+   finally{send.disabled=address.disabled=unlink.disabled=false;}
+  },true);
+  const unlink=button('Отвязать email',async()=>{
+   reauth.hidden=true;
+   try{await api('email','DELETE',{});location.reload();}catch(error){handleEmailError(error);}
+  },true);
+  unlink.hidden=!verifiedEmail;
+  const actions=node('div',undefined,'cab-actions');actions.append(send,confirmEmail,unlink,reauth);
+  showPending();panel.append(actions,pending);
+ }
  window.addEventListener('hashchange',()=>status(''));
  const rawApi=async(path,method='GET',body)=>{const r=await fetch('/vpn/api/'+path,{signal:AbortSignal.timeout(15000),method,headers:{'Content-Type':'application/json'},credentials:'same-origin',...(body?{body:JSON.stringify(body)}:{})});const d=await r.json();if(!r.ok)throw new Error(d.error||'Не удалось выполнить запрос');return d;};
  const decode=s=>Uint8Array.from(atob(s.replace(/-/g,'+').replace(/_/g,'/')),c=>c.charCodeAt(0));
@@ -40,12 +139,18 @@
   const login=field(form,'Логин'),loginHelp=node('small','3–40 латинских букв, цифр, точек, дефисов или _.','auth-hint');loginHelp.id='register-login-help';login.parentElement.append(loginHelp);login.setAttribute('aria-describedby',loginHelp.id);login.autocomplete='username';login.required=true;login.minLength=3;login.maxLength=40;login.pattern='[A-Za-z0-9][A-Za-z0-9_.\\-]{2,39}';
   const password=field(form,'Пароль','password'),passwordHelp=node('small','От 12 до 128 символов.','auth-hint');passwordHelp.id='register-password-help';password.parentElement.append(passwordHelp);password.setAttribute('aria-describedby',passwordHelp.id);const repeat=field(form,'Повтори пароль','password');password.required=repeat.required=true;password.minLength=repeat.minLength=12;password.autocomplete=repeat.autocomplete='new-password';password.maxLength=repeat.maxLength=128;
   const consent=node('label',undefined,'auth-consent'),accepted=node('input'),consentCopy=node('span','Принимаю '),terms=node('a','условия доступа и обработку данных');accepted.type='checkbox';accepted.required=true;terms.href='/vpn/terms/';terms.target='_blank';terms.rel='noopener';consentCopy.append(terms);consent.append(accepted,consentCopy);form.append(consent);const submit=node('button','Создать аккаунт','btn');submit.type='submit';form.append(submit);target.append(form);
-  formAction(form,async()=>{if(password.value!==repeat.value)throw new Error('Пароли не совпадают');status('Создаём аккаунт…');await rawApi('register','POST',{login:login.value,password:password.value,ref:new URLSearchParams(location.search).get('ref'),acceptedTerms:accepted.checked});await window.vpnFinishLogin();});
+  formAction(form,async()=>{
+   if(password.value!==repeat.value)throw new Error('Пароли не совпадают');
+   status('Создаём аккаунт…');
+   const {user}=await rawApi('register','POST',{login:login.value,password:password.value,ref:new URLSearchParams(location.search).get('ref'),acceptedTerms:accepted.checked});
+   try{if(user?.account_id)sessionStorage.setItem(recoveryReminder,user.account_id);}catch{/* Account creation works without browser storage. */}
+   await window.vpnFinishLogin();
+  });
   const switchMode=button('',()=>setMode(mode==='register'?'login':'register',true),true);switchMode.classList.add('auth-switch');target.append(switchMode);
   const alternatives=node('details',undefined,'auth-alternatives');alternatives.append(node('summary','Другие способы входа'));target.append(alternatives);
   const passkey=button('Войти с ключом входа',async()=>{status('Подтверди ключ входа на устройстве. Если ключа ещё нет, войди по паролю и добавь его в настройках.');const d=await rawApi('passkeys/login/options','POST',{});await rawApi('passkeys/login','POST',{challengeId:d.challengeId,response:await credential(d.options,false)});await window.vpnFinishLogin();},true);passkey.disabled=!window.PublicKeyCredential;alternatives.append(passkey,node('p',window.PublicKeyCredential?'Ключ входа сначала добавляют в кабинете: Настройки → Способы входа. Затем можно входить без пароля.':'Этот браузер не поддерживает ключи входа. Используй логин и пароль.','muted'));
   const google=node('a','Войти через Google','btn secondary');google.href='/vpn/api/google/start?next='+encodeURIComponent(window.vpnLoginDestination?.({role:'user'})||'/vpn/cabinet/');google.hidden=true;alternatives.append(google);
-  const emailForm=node('form'),email=field(emailForm,'Email для входа','email'),send=node('button','Получить код','btn secondary');send.type='submit';email.required=true;email.maxLength=254;email.autocomplete='email';emailForm.append(send,node('p','Для входа сначала подтверди email в настройках кабинета.','muted'));emailForm.hidden=true;let emailChallenge;formAction(emailForm,async()=>{const d=await rawApi('email/login/request','POST',{email:email.value});emailChallenge=d.challengeId;confirmForm.hidden=false;status('Если email привязан, код отправлен. Он действует5 минут.');});const confirmForm=node('form'),code=field(confirmForm,'Код из письма'),confirm=node('button','Подтвердить код','btn');code.inputMode='numeric';code.required=true;code.pattern='[0-9]{8}';code.maxLength=8;code.autocomplete='one-time-code';confirm.type='submit';confirmForm.append(confirm);confirmForm.hidden=true;formAction(confirmForm,async()=>{await rawApi('email/login/confirm','POST',{challengeId:emailChallenge,code:code.value});await window.vpnFinishLogin();});alternatives.append(emailForm,confirmForm);rawApi('auth-options').then(o=>{google.hidden=!o.google;emailForm.hidden=!o.email;}).catch(()=>status('Не удалось загрузить способы входа. Обнови страницу или напиши в поддержку.','error'));
+  const emailForm=node('form'),email=field(emailForm,'Email для входа','email'),send=node('button','Получить код','btn secondary');send.type='submit';email.required=true;email.maxLength=254;email.autocomplete='email';emailForm.append(send,node('p','Для входа сначала подтверди email в настройках кабинета.','muted'));emailForm.hidden=true;let emailChallenge;formAction(emailForm,async()=>{const d=await rawApi('email/login/request','POST',{email:email.value});emailChallenge=d.challengeId;confirmForm.hidden=false;status('Запрос принят. Если почта подтверждена, проверь входящие и папку «Спам». Код действует 5 минут.');});const confirmForm=node('form'),code=field(confirmForm,'Код из письма'),confirm=node('button','Подтвердить код','btn');code.inputMode='numeric';code.required=true;code.pattern='[0-9]{8}';code.maxLength=8;code.autocomplete='one-time-code';confirm.type='submit';confirmForm.append(confirm);confirmForm.hidden=true;formAction(confirmForm,async()=>{await rawApi('email/login/confirm','POST',{challengeId:emailChallenge,code:code.value});await window.vpnFinishLogin();});alternatives.append(emailForm,confirmForm);rawApi('auth-options').then(o=>{google.hidden=!o.google;emailForm.hidden=!o.email;}).catch(()=>status('Не удалось загрузить способы входа. Обнови страницу или напиши в поддержку.','error'));
   const intro=$('.auth-layout > div > p'),label=authPanel.querySelector('.demo-label');
   function setMode(value,focus=false){
    if($('#telegram-login-confirm')?.hidden===false){target.hidden=true;$('#login-form').hidden=true;return;}
@@ -192,11 +297,12 @@
    const previous=node('details',undefined,'support-disclosure'),summary=node('summary'),action=node('span',undefined,'support-disclosure-action');action.append(node('span','Открыть','support-open-label'),node('span','Скрыть','support-close-label'));summary.append(node('span','Обращения в кабинете'),action);previous.append(summary);contacts.append(previous);try{await supportUI(api,previous,false,false);}catch{previous.append(node('p','Не удалось загрузить прежние обращения. Обнови страницу или напиши на почту.','muted'));}
    const news=screen('news','Новости','Обновления сервиса и полезная информация.');const posts=await api('news');if(!posts.posts.length)news.append(section('Пока нет новостей','Опубликованные сообщения появятся здесь.'));for(const p of posts.posts){const card=section(p.title);card.append(node('p',p.body,'text-body'),node('p',when(p.created_at),'muted'));if(p.read_at!==p.updated_at)card.append(button('Прочитано',async()=>{await api('news/read','POST',{id:p.id});status('Новость отмечена прочитанной');card.querySelector('button')?.remove();},true));news.append(card);}
    const settings=$('[data-screen="settings"]');const reauth=settings.querySelector('a[href="/vpn/cabinet/auth/"]');if(reauth){reauth.textContent='Повторить вход';reauth.addEventListener('click',async e=>{e.preventDefault();try{await api('logout','POST',{});location.href='/vpn/cabinet/auth/?next='+encodeURIComponent('/vpn/cabinet/#settings');}catch(err){status(err.message);}});}settings.querySelector('.cab-head p').textContent='Профиль, способы входа и уведомления.';const form=section('Профиль'),name=field(form,'Имя','text',profile.display_name),receipt=field(form,'Email для чека','email',profile.receipt_email);form.append(button('Сохранить профиль',async()=>{profile=(await api('profile','PATCH',{displayName:name.value,receiptEmail:receipt.value})).profile;status('Профиль сохранён');}));const accountLabel=node('p',undefined,'profile-account'),accountLogin=node('code',me.user.login);accountLogin.dataset.fpNoI18n='';accountLabel.append(node('span','Логин'),accountLogin);form.prepend(accountLabel);settings.append(form);const preference=$('#news-preference');if(preference){preference.checked=Boolean(profile.news);$('[data-route="news"]').hidden=!profile.news;preference.addEventListener('change',async()=>{try{profile=(await api('profile','PATCH',{news:preference.checked})).profile;$('[data-route="news"]').hidden=!profile.news;status('Настройка новостей сохранена');}catch(e){preference.checked=Boolean(profile.news);status(e.message);}});}
-   settings.querySelectorAll('.demo-label').forEach(n=>{if(n.textContent.includes('Настройка отображения'))n.textContent='Настройка новостей сохраняется в аккаунте.';});const methods=section('Способы входа','Ключ входа хранится на твоём устройстве и подтверждается системой.');methods.append(button('Добавить ключ входа',async()=>{if(!window.PublicKeyCredential)throw new Error('Браузер не поддерживает ключи входа');const d=await api('passkeys/options','POST',{});await api('passkeys','POST',{challengeId:d.challengeId,response:await credential(d.options,true),name:'Ключ входа'});await keys();},true));const keyList=node('div');methods.append(keyList);async function keys(){keyList.replaceChildren();for(const p of (await api('passkeys')).passkeys){const row=node('div',undefined,'row');row.append(node('span',p.name+' · '+when(p.created_at)),button('Удалить ключ',async()=>{await api('passkeys','DELETE',{id:p.id});await keys();},true));keyList.append(row);}}await keys();const g=await api('google');if(g.available){const a=node('a',g.linked?'Подтвердить вход Google':'Привязать Google','btn secondary');a.href='/vpn/api/google/start?next='+encodeURIComponent('/vpn/cabinet/#settings');methods.append(a);if(g.linked)methods.append(button('Отвязать Google',async()=>{await api('google','DELETE',{});location.reload();},true));}const mail=await api('email');if(mail.available){let challenge;const address=field(methods,'Email для входа','email',mail.email||''),code=field(methods,'Код из письма');const mailActions=node('div',undefined,'cab-actions');mailActions.append(button('Отправить код',async()=>{challenge=(await api('email','POST',{email:address.value})).challengeId;status('Код отправлен');},true),button('Подтвердить email',async()=>{await api('email/confirm','POST',{challengeId:challenge,code:code.value});status('Email подтверждён');},true));methods.append(mailActions);if(mail.email)methods.append(button('Отвязать email',async()=>{await api('email','DELETE',{});location.reload();},true));}settings.append(methods);const sessions=section('Активные сессии');sessions.append(button('Завершить другие сессии',async()=>{await api('sessions','DELETE',{});await sessionList();status('Другие сессии завершены. Текущий вход сохранён');},true));const list=node('div');sessions.append(list);async function sessionList(){list.replaceChildren();for(const s of (await api('sessions')).sessions)list.append(node('p',(s.current?'Текущая сессия':'Другая сессия')+' · до '+when(s.expires)));}await sessionList();settings.append(sessions);
+   settings.querySelectorAll('.demo-label').forEach(n=>{if(n.textContent.includes('Настройка отображения'))n.textContent='Настройка новостей сохраняется в аккаунте.';});const methods=section('Способы входа','Ключ входа хранится на твоём устройстве и подтверждается системой.');methods.append(button('Добавить ключ входа',async()=>{if(!window.PublicKeyCredential)throw new Error('Браузер не поддерживает ключи входа');const d=await api('passkeys/options','POST',{});await api('passkeys','POST',{challengeId:d.challengeId,response:await credential(d.options,true),name:'Ключ входа'});await keys();},true));const keyList=node('div');methods.append(keyList);async function keys(){keyList.replaceChildren();for(const p of (await api('passkeys')).passkeys){const row=node('div',undefined,'row');row.append(node('span',p.name+' · '+when(p.created_at)),button('Удалить ключ',async()=>{await api('passkeys','DELETE',{id:p.id});await keys();},true));keyList.append(row);}}await keys();const g=await api('google');if(g.available){const a=node('a',g.linked?'Подтвердить вход Google':'Привязать Google','btn secondary');a.href='/vpn/api/google/start?next='+encodeURIComponent('/vpn/cabinet/#settings');methods.append(a);if(g.linked)methods.append(button('Отвязать Google',async()=>{await api('google','DELETE',{});location.reload();},true));}const mail=await api('email');settings.append(methods);const sessions=section('Активные сессии');sessions.append(button('Завершить другие сессии',async()=>{await api('sessions','DELETE',{});await sessionList();status('Другие сессии завершены. Текущий вход сохранён');},true));const list=node('div');sessions.append(list);async function sessionList(){list.replaceChildren();for(const s of (await api('sessions')).sessions)list.append(node('p',(s.current?'Текущая сессия':'Другая сессия')+' · до '+when(s.expires)));}await sessionList();settings.append(sessions);
    const pushCard=section('Push на этом устройстве','Напоминания об окончании подписки. Разрешение выдаётся отдельно в браузере.'),pushState=await api('push');pushCard.append(button('Включить уведомления',async()=>{if(!pushState.available||!('PushManager' in window))throw new Error('Push недоступен в этом браузере');if(await Notification.requestPermission()!=='granted')throw new Error('Разрешение не выдано');const registration=await navigator.serviceWorker.ready,subscription=await registration.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:decode(pushState.publicKey)});await api('push','POST',{subscription:subscription.toJSON()});status('Push подключён');},true));if(!pushState.available)pushCard.querySelector('button').disabled=true;for(const d of pushState.devices)pushCard.append(button('Отключить устройство от '+when(d.created_at),async()=>{await api('push','DELETE',{id:d.id});status('Уведомления на этом устройстве отключены');},true));settings.append(pushCard);
    const install=section('Приложение кабинета','Добавь кабинет на главный экран через меню браузера: «Установить приложение» или «На экран Домой».');settings.append(install);
    const setPassword=section('Установить пароль','Перед установкой повтори вход: подтверждение действует5 минут. Другие сессии завершатся.'),next=field(setPassword,'Новый пароль','password'),repeat=field(setPassword,'Повтори новый пароль','password');next.autocomplete=repeat.autocomplete='new-password';setPassword.append(button('Установить новый пароль',async()=>{if(next.value!==repeat.value)throw new Error('Пароли не совпадают');await api('password/set','POST',{next:next.value});location.href=window.vpnLoginDestination?.(me.user)||'/vpn/cabinet/';},true));settings.append(setPassword);settings.querySelectorAll('p').forEach(p=>{if(p.textContent.includes('Войди по логину и паролю или используй добавленный ключ входа'))p.textContent='Пароль и ключи входа доступны. Список подключённых способов — ниже.';});
    const technical=screen('technical','Что с подключением?','Измеряем текущий канал браузер → наш сервер. Это HTTP-задержка и скорость тестовой передачи, не ICMP и не отдельная проверка каждого VPN-маршрута.');const diagnostic=section('Проверка сети'),metrics=node('div'),saber=speedSaber(),test=button('Начать проверку',async()=>{saber.start();diagnostic.setAttribute('aria-busy','true');metrics.replaceChildren();try{const times=[];let d;for(let n=0;n<5;n++){const start=performance.now();d=await api('diagnostics?t='+Date.now());times.push(performance.now()-start);}const average=times.reduce((a,b)=>a+b,0)/times.length,jitter=times.slice(1).reduce((sum,x,n)=>sum+Math.abs(x-times[n]),0)/(times.length-1);saber.stage('Проверяем загрузку…',.35);const start=performance.now(),r=await fetch('/vpn/api/diagnostics/download',{credentials:'same-origin',cache:'no-store'});if(!r.ok)throw new Error('Тест передачи недоступен');const bytes=(await r.arrayBuffer()).byteLength,download=bytes*8/(performance.now()-start)/1000;saber.stage('Проверяем отправку…',.7);const data='x'.repeat(16384),upStart=performance.now();await api('diagnostics/upload','POST',{data});const upload=data.length*8/(performance.now()-upStart)/1000;saber.finish();metrics.replaceChildren(node('p','Задержка HTTP: '+Math.round(average)+' мс · Джиттер: '+Math.round(jitter)+' мс'),node('p','Загрузка теста: '+download.toFixed(2)+' Мбит/с · Отправка: '+upload.toFixed(2)+' Мбит/с'),node('p',d.exitRequest===null?'Определить VPN по адресу этого запроса нельзя. Проверь подключение в приложении.':d.exitRequest?'Этот запрос пришёл с адреса нашего VPN-выхода.':'Запрос пришёл с другого адреса. Проверь подключение в VPN-приложении.'));}catch(error){saber.fail();throw error;}finally{diagnostic.setAttribute('aria-busy','false');}});diagnostic.append(test,saber.element,metrics);technical.append(diagnostic);
+   setupRecoveryEmail(settings,api,me.user.account_id,mail);
   }catch(e){status(e.message);}finally{document.body.classList.remove('account-loading');}
  }
  window.addEventListener('vpn-ready',cabinetReady);

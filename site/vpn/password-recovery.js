@@ -3,11 +3,15 @@
   const $ = selector => document.querySelector(selector);
   const panel = $('#password-recovery');
   if (!panel) return;
+  const help = $('#recovery-help');
+  const helpSummary = help.querySelector('summary');
+  const edit = $('#recovery-edit');
+  const retryByIdentifier = new Map();
   const text = value => window.FPi18n?.t(value) || value;
   const copy = new Map();
   const write = (element, value) => { copy.set(element, value); element.textContent = text(value); };
   let accountLabel;
-  let active = false, challengeId, token, identifier, recoveredLogin, retryAt = 0, version = 0;
+  let active = false, challengeId, token, lastIdentifier, recoveredLogin, version = 0;
   const fragments = new URLSearchParams(location.hash.slice(1));
   if (fragments.has('recovery')) {
     token = fragments.get('recovery');
@@ -38,23 +42,31 @@
     $('#account-message').textContent = '';
     panel.hidden = false;
   }
-  function open() {
+  function open(focusHelp = false) {
     active = true;
     hideAuth();
     $('#recovery-start').hidden = false;
     $('#recovery-reset').hidden = $('#recovery-success').hidden = true;
+    help.hidden = false;
+    write(helpSummary, 'Не помню логин и почту');
     $('#recovery-identifier').value = $('#login').value || '';
     write($('#recovery-title'), 'Восстановить доступ');
     const intro = $('.auth-layout > div > p');
     if (intro) write(intro, 'Восстанови доступ, чтобы вернуться к своей подписке.');
     message('');
-    $('#recovery-title').focus();
+    if (focusHelp) {
+      help.open = true;
+      helpSummary.focus();
+    } else $('#recovery-title').focus();
+  }
+  function clearResetFields() {
+    for (const selector of ['#recovery-code', '#recovery-password', '#recovery-repeat']) $(selector).value = '';
   }
   function close() {
     version++;
     active = false;
     token = challengeId = undefined;
-    for (const selector of ['#recovery-code', '#recovery-password', '#recovery-repeat']) $(selector).value = '';
+    clearResetFields();
     panel.hidden = true;
     $('#auth-title').hidden = false;
     $('.demo-label').hidden = false;
@@ -70,56 +82,107 @@
     $('#recovery-success').hidden = true;
     $('#recovery-code-row').hidden = isToken;
     $('#recovery-code').required = !isToken;
-    $('#recovery-resend').hidden = isToken;
-    write($('#recovery-title'), 'Задай новый пароль');
-    write($('#recovery-instructions'), isToken ? 'Одноразовая ссылка подтверждена. Придумай новый пароль для этого аккаунта.' : 'Если у аккаунта есть подтверждённая почта, мы отправили код. Введи его и новый пароль. Код действует 10 минут.');
+    $('#recovery-resend').hidden = $('#recovery-code-actions').hidden = isToken;
+    if (!isToken) {
+      write(helpSummary, 'Не приходит код или не помнишь логин и почту?');
+      help.open = true;
+    }
+    write($('#recovery-title'), isToken ? 'Задай новый пароль' : 'Проверь почту');
+    write($('#recovery-instructions'), isToken ? 'Одноразовая ссылка подтверждена. Придумай новый пароль для этого аккаунта.' : 'Запрос принят. Если данные совпадают с аккаунтом и почта подтверждена, проверь входящие и папку «Спам». Введи полученный код и новый пароль. Код действует 10 минут.');
     $(isToken ? '#recovery-password' : '#recovery-code').focus();
   }
   async function request() {
-    if (Date.now() < retryAt) throw new Error('Код уже запрошен. Повтори через минуту или проверь папку «Спам».');
-    identifier = $('#recovery-identifier').value.trim();
+    const identifier = $('#recovery-identifier').value.trim();
     if (!identifier) throw new Error('Укажи логин или подтверждённую почту.');
-    const current = version, data = await api('recovery/request', {identifier, ...(challengeId ? {challengeId} : {})});
+    const key = identifier.toLowerCase(), now = Date.now();
+    for (const [previousKey, deadline] of retryByIdentifier) {
+      if (deadline <= now) retryByIdentifier.delete(previousKey);
+    }
+    if (retryByIdentifier.has(key)) throw new Error('Код уже запрошен. Повтори через минуту или проверь папку «Спам».');
+    const previousChallenge = key === lastIdentifier ? challengeId : undefined;
+    const current = version;
+    retryByIdentifier.set(key, Infinity);
+    let data;
+    try {
+      data = await api('recovery/request', {identifier, ...(previousChallenge ? {challengeId: previousChallenge} : {})});
+    } catch (error) {
+      retryByIdentifier.delete(key);
+      throw error;
+    }
+    retryByIdentifier.set(key, Date.now() + Math.min(300, Math.max(1, Number(data.retryAfter) || 60)) * 1000);
     if (current !== version || !active) return;
+    lastIdentifier = key;
     challengeId = data.challengeId;
-    retryAt = Date.now() + Math.min(300, Math.max(1, Number(data.retryAfter) || 60)) * 1000;
+    message('');
     resetForm(false);
-    message('Проверь входящие и папку «Спам». Если почта не подключена, напиши в поддержку по почте ниже.');
   }
   function action(element, event, operation) {
     element.addEventListener(event, async value => {
       value.preventDefault();
-      const button = value.submitter || element;
+      const button = value.submitter || element, current = version;
       button.disabled = true;
-      try { await operation(); } catch (error) { message(error.message, true); }
+      try { await operation(); } catch (error) {
+        if (current === version && active) message(error.message, true);
+      }
       finally { button.disabled = false; }
     });
   }
   action($('#forgot-password'), 'click', open);
+  action($('#forgot-identifiers'), 'click', () => open(true));
+  $('#recovery-passkey').hidden = !window.PublicKeyCredential;
+  action($('#recovery-passkey'), 'click', () => {
+    close();
+    const alternatives = $('.auth-alternatives');
+    if (alternatives) {
+      alternatives.open = true;
+      alternatives.querySelector('summary').focus();
+    }
+  });
   action($('#recovery-back'), 'click', close);
   action($('#recovery-sign-in'), 'click', close);
   action($('#recovery-request'), 'submit', request);
   action($('#recovery-resend'), 'click', request);
+  action($('#recovery-code-help'), 'click', () => {
+    help.open = true;
+    helpSummary.focus();
+  });
+  action(edit, 'click', () => {
+    version++;
+    clearResetFields();
+    $('#recovery-reset').hidden = true;
+    $('#recovery-start').hidden = false;
+    write($('#recovery-title'), 'Восстановить доступ');
+    write(helpSummary, 'Не помню логин и почту');
+    message('');
+    $('#recovery-identifier').focus();
+  });
   action($('#recovery-reset'), 'submit', async () => {
     const password = $('#recovery-password').value;
     if (password.length < 12 || password.length > 128) throw new Error('Выбери пароль от 12 до 128 символов.');
     if (password !== $('#recovery-repeat').value) throw new Error('Новые пароли не совпадают');
     const current = version;
-    const data = await api(token ? 'recovery/reset' : 'recovery/confirm', token ? {token, password} : {challengeId, code: $('#recovery-code').value, password});
+    let data;
+    edit.disabled = true;
+    try {
+      data = await api(token ? 'recovery/reset' : 'recovery/confirm', token ? {token, password} : {challengeId, code: $('#recovery-code').value, password});
+    } finally {
+      edit.disabled = false;
+    }
     if (current !== version || !active) return;
     recoveredLogin = data.login;
     token = challengeId = undefined;
     $('#recovery-reset').hidden = $('#recovery-start').hidden = true;
     $('#recovery-success').hidden = false;
+    help.hidden = true;
     write($('#recovery-title'), 'Доступ восстановлен');
-    for (const selector of ['#recovery-code', '#recovery-password', '#recovery-repeat']) $(selector).value = '';
+    clearResetFields();
     message('');
     $('#recovery-sign-in').focus();
   });
   window.vpnPasswordRecovery = {
     get active() { return active; },
     setAuthMode(mode, changing) {
-      $('#forgot-password').hidden = mode === 'register' || changing;
+      $('#forgot-password').hidden = $('#forgot-identifiers').hidden = mode === 'register' || changing;
       if (active) hideAuth();
     }
   };
