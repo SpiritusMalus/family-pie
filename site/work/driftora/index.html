@@ -45,7 +45,6 @@ FINISH: unreviewed and undocumented is unfinished; this build ends with the fini
     <p class="lead"
        data-ru="Дневник питания и тренировок. Еду можно добавить текстом, голосом или по фото и проверить порцию, калории и БЖУ перед сохранением."
        data-en="A food and workout journal. Log a meal by typing, speaking, or taking a photo. Review the portions, calories, and macros before saving.">A food and workout journal. Log a meal by typing, speaking, or taking a photo. Review the portions, calories, and macros before saving.</p>
-    <p class="stack">React Native / Expo · TypeScript · Express · SQLite / Drizzle</p>
   </header>
 
   <div class="case-grid">
@@ -55,20 +54,15 @@ FINISH: unreviewed and undocumented is unfinished; this build ends with the fini
          data-en="I started building Driftora when I decided to lose weight. I wanted to say what I’d eaten and see how many calories it added up to. I now log my meals in it every day and use it to record workouts and walks.">I started building Driftora when I decided to lose weight. I wanted to say what I’d eaten and see how many calories it added up to. I now log my meals in it every day and use it to record workouts and walks.</p>
 
       <h2 data-ru="Как работает запись еды" data-en="How meal logging works">How meal logging works</h2>
-      <p data-ru="По фото Driftora предлагает список продуктов и оценивает вес порций. Перед сохранением можно выбрать другой продукт, поправить вес или ввести свои калории и БЖУ. Если изменить вес, итог пересчитается на телефоне без нового распознавания."
-         data-en="From a photo, Driftora suggests what’s on the plate and estimates the portions. Before saving, you can pick a different food, adjust its weight, or enter your own calories and macros. Changing the weight updates the totals on the phone without running recognition again.">From a photo, Driftora suggests what’s on the plate and estimates the portions. Before saving, you can pick a different food, adjust its weight, or enter your own calories and macros. Changing the weight updates the totals on the phone without running recognition again.</p>
+      <p data-ru="По фото Driftora предлагает список продуктов и оценивает вес порций. Перед сохранением можно выбрать другой продукт, поправить вес или ввести свои калории и БЖУ. Если изменить вес, итог сразу пересчитается."
+         data-en="From a photo, Driftora suggests what’s on the plate and estimates the portions. Before saving, you can pick a different food, adjust its weight, or enter your own calories and macros. Changing the weight updates the totals right away.">From a photo, Driftora suggests what’s on the plate and estimates the portions. Before saving, you can pick a different food, adjust its weight, or enter your own calories and macros. Changing the weight updates the totals right away.</p>
 
       <h2 data-ru="Откуда берутся калории и БЖУ" data-en="Where the numbers come from">Where the numbers come from</h2>
-      <p data-ru="Если на фото удалось прочитать калории и БЖУ с упаковки, приложение берёт эти цифры. Для остальных продуктов сервер ищет совпадение в базах продуктов. Если подходящей записи нет, ИИ может дать приблизительную оценку."
-         data-en="If the app can read nutrition values from a package label, it uses those numbers. For other foods, the server searches food databases. If there’s no suitable match, it can return a rough AI estimate.">If the app can read nutrition values from a package label, it uses those numbers. For other foods, the server searches food databases. If there’s no suitable match, it can return a rough AI estimate.</p>
+      <p data-ru="Если на фото удалось прочитать калории и БЖУ с упаковки, приложение берёт эти цифры. Для остальных продуктов Driftora ищет совпадение в справочниках. Если подходящей записи нет, ИИ может дать приблизительную оценку."
+         data-en="If the app can read nutrition values from a package label, it uses those numbers. For other foods, Driftora searches food databases. If there’s no suitable match, the app can show a rough AI estimate.">If the app can read nutrition values from a package label, it uses those numbers. For other foods, Driftora searches food databases. If there’s no suitable match, the app can show a rough AI estimate.</p>
       <p data-ru="Рядом с каждым продуктом видно, откуда взялись цифры. Источник сохраняется вместе с записью. Если нажать «Повторить», пометка об оценке ИИ останется."
          data-en="The app shows where the numbers for each food came from and saves that source with the meal. The AI estimate label carries over when you use Log again.">The app shows where the numbers for each food came from and saves that source with the meal. The AI estimate label carries over when you use Log again.</p>
 
-      <h2 data-ru="Телефон и сервер" data-en="The app and the API">The app and the API</h2>
-      <p data-ru="Я сделал мобильное приложение и сервер. Приложение сжимает фото и отправляет его на распознавание после согласия пользователя. Express возвращает черновик с продуктами и порциями."
-         data-en="I built the mobile app and its backend. The app compresses the photo and uploads it for analysis once the user consents. The Express API returns a draft with the foods and portions.">I built the mobile app and its backend. The app compresses the photo and uploads it for analysis once the user consents. The Express API returns a draft with the foods and portions.</p>
-      <p data-ru="При сохранении приложение записывает приём пищи и список продуктов в SQLite на телефоне одной транзакцией."
-         data-en="The app saves the meal and its items to SQLite on the phone in a single transaction.">The app saves the meal and its items to SQLite on the phone in a single transaction.</p>
     </article>
 
     <aside class="case-media" aria-label="Application screenshots" data-ru="Скриншоты приложения" data-en="Application screenshots" data-copy-attr="aria-label">
