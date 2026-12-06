@@ -1,6 +1,6 @@
 # Terms of Use — Driftora
 
-**Effective date:** August 13, 2026
+**Effective date:** December 6, 2026
 **Operator ("we"):** Individual Entrepreneur Evgeny Yu. Tikhonenko, OGRNIP 326508100294665, INN 504414138460 ("Driftora")
 **Contact:** support@family-pie.ru
 
@@ -31,8 +31,11 @@ content that infringes third-party rights or the law.
 ## 4. AI food recognition — no guarantee of accuracy
 
 If you enable AI recognition, foods are identified using an external neural network via
-OpenRouter (OpenRouter, Inc., USA), while calories and macronutrients are taken from a
-built-in database. The result may be inaccurate or incomplete. This is an auxiliary estimate, not
+OpenRouter (OpenRouter, Inc., USA).
+
+The app calculates calories and macronutrients using food composition databases or values read from a nutrition label in a photo of the packaging. It may also use approximate values marked “≈ AI estimate”.
+
+The result may be inaccurate or incomplete. This is an auxiliary estimate, not
 medical or dietary advice; verify important values. AI recognition is off by default, is
 enabled by you manually, and is revoked in settings; the data transfer involved is
 described in the Privacy Policy.
@@ -41,8 +44,8 @@ described in the Privacy Policy.
 
 Your records belong to you and are stored on your device. The operator has no access to
 them. When AI recognition is enabled, you instruct us to process the transmitted text,
-photo or voice recording of a dish solely to identify foods, as described in the Privacy
-Policy. Do not upload to AI recognition anything you do not want to send externally (for
+photo or voice recording of a dish solely to identify foods and determine their nutritional
+values, as described in the Privacy Policy. Do not upload to AI recognition anything you do not want to send externally (for
 example, faces, documents, bystanders in the frame, or other people's speech).
 
 ## 6. Subscription and payment
