@@ -66,10 +66,13 @@ information disclosed when sync is enabled.
 ## Data transfer during food recognition
 
 If you have enabled AI food recognition, the text, photo or voice recording of a dish is
-transmitted through our server to OpenRouter (OpenRouter, Inc., servers in the USA),
-which performs the AI recognition of the foods. This is a
-cross-border data transfer. Calories and macronutrients are calculated from a built-in
-database, not by the neural network. The journal, mood, weight and any other records are
+transmitted through our server to OpenRouter (OpenRouter, Inc., servers in the USA).
+We use OpenRouter to identify foods, read nutrition labels in photos, and estimate calories and macronutrients when needed. To generate an estimate, OpenRouter may receive the name of an identified food or the search term you enter when AI food recognition is enabled.
+This is a cross-border data transfer.
+
+The app calculates calories and macronutrients using food composition databases or values read from a nutrition label in a photo of the packaging. It may also use approximate values marked “≈ AI estimate”.
+
+The journal, mood, weight and any other records are
 not transmitted. Recognition is off by default, is enabled manually, and is revoked in
 settings. Before sending, the photo is downscaled and geotags are removed.
 
@@ -85,8 +88,7 @@ operator has no key.
 
 - To show your records, goals and trends on the device itself.
 - To send local reminders (which can be disabled in the phone's settings).
-- To (if you have enabled AI recognition) identify foods from text or a photo — the
-  figures are still taken from the built-in database.
+- If you enable AI food recognition, to identify foods from text, photos, or voice recordings and determine their nutritional values.
 
 ## Legal bases (152-FZ)
 
